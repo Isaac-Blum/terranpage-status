@@ -24,3 +24,40 @@ jobs:
 
       - name: Run the tests
         run: python3 -m unittest discover -s tests -v
+
+  canary-writer:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/status-protection-canary-8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Stage isolated test changes and open normal pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=status-protection-canary-8
+          test "$GITHUB_REF" = "refs/heads/$base"
+          git config user.name "terranpage-status-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          failures=0
+          for outcome in red green; do
+            git switch --detach "$GITHUB_SHA"
+            if [ "$outcome" = red ]; then expected=0; else expected=1; fi
+            printf '%s\n' 'import unittest' '' 'class RequiredCheckCanary(unittest.TestCase):' \
+              '    def test_canary(self):' "        self.assertEqual(len(['fixture']), $expected)" \
+              > tests/test_required_check_canary.py
+            git add -- tests/test_required_check_canary.py
+            git commit --quiet -m "test: add $outcome required-check control"
+            head="$base-$outcome"
+            git push origin "HEAD:refs/heads/$head"
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" \
+              -f "head=$head" -f "base=$base" -f "title=test: $outcome required-check control" \
+              -f 'body=Temporary check-enforcement control. No Pages or production ref changes.' \
+              --jq '{number, url: .html_url, head: .head.sha, base: .base.ref}'; then
+              failures=$((failures + 1))
+            fi
+          done
+          test "$failures" -eq 0
