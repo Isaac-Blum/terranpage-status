@@ -22,7 +22,8 @@
 #
 # Environment (all optional): LIVEZ_URL is read by apply_signals.py; REMOTE,
 # BRANCH, SIGNAL_REF_NAMESPACE, MAX_ATTEMPTS and RETRY_SLEEP_MAX (seconds, 0 for
-# none) are for the tests. The caller sets git user.name and user.email.
+# none) are for the tests. The caller sets git user.name and user.email. The
+# updater passes --require-github-tests and supplies GH_TOKEN for Actions REST.
 set -euo pipefail
 
 remote=${REMOTE:-origin}
@@ -30,11 +31,63 @@ branch=${BRANCH:-main}
 ns=${SIGNAL_REF_NAMESPACE:-refs/status-signals}
 max_attempts=${MAX_ATTEMPTS:-10}
 sleep_max=${RETRY_SLEEP_MAX:-3}
+require_tests=false
+case "${1:-}" in
+  --require-github-tests) require_tests=true ;;
+  '') ;;
+  *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
+esac
 
 inbox=$(mktemp -d)
-trap 'rm -rf "$inbox"' EXIT
 export SIGNAL_INBOX_DIR=$inbox
 consumed=()
+candidate_ref=''
+
+clear_candidate() {
+  if [ -n "$candidate_ref" ]; then
+    if ! git push --quiet "$remote" ":$candidate_ref"; then
+      echo "::warning::Could not remove temporary ref $candidate_ref"
+    fi
+    candidate_ref=''
+  fi
+}
+
+trap 'clear_candidate; rm -rf "$inbox"' EXIT
+
+# A GITHUB_TOKEN push does not trigger CI. Dispatch the existing Tests workflow
+# on a temporary branch instead, then publish the very same commit, not a
+# cherry-pick or a new merge commit. This is not a protection bypass.
+run_candidate_tests() {
+  local sha=$1 candidate=$2 run_id run jobs deadline
+  local repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
+  local api=(gh api -H 'X-GitHub-Api-Version: 2026-03-10')
+  git push --quiet "$remote" "$sha:refs/heads/$candidate" || return 1
+  candidate_ref="refs/heads/$candidate"
+
+  run_id=$("${api[@]}" -X POST "repos/$repo/actions/workflows/tests.yml/dispatches" -f "ref=$candidate" |
+    jq -er '.workflow_run_id | select(type == "number" and . > 0)') || return 1
+  echo "Testing $sha in https://github.com/$repo/actions/runs/$run_id"
+  deadline=$((SECONDS + 240))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    run=$("${api[@]}" "repos/$repo/actions/runs/$run_id") || return 1
+    if ! jq -e --arg sha "$sha" --arg branch "$candidate" \
+      '.head_sha == $sha and .head_branch == $branch and .event == "workflow_dispatch"' <<<"$run" >/dev/null; then
+      echo "Tests run does not match the candidate" >&2
+      return 1
+    fi
+    if jq -e '.status == "completed"' <<<"$run" >/dev/null; then
+      jq -e '.conclusion == "success"' <<<"$run" >/dev/null || return 1
+      jobs=$("${api[@]}" "repos/$repo/actions/runs/$run_id/jobs") || return 1
+      jq -e '[.jobs[] | select(.name == "tests")] | length == 1 and
+        .[0].conclusion == "success" and
+        any(.[0].steps[]; .name == "Run the tests" and .conclusion == "success")' <<<"$jobs" >/dev/null
+      return $?
+    fi
+    sleep 5
+  done
+  echo "Timed out waiting for the exact candidate Tests run" >&2
+  return 1
+}
 
 # Copy every recorded signal into $inbox and remember its ref.
 read_inbox() {
@@ -93,13 +146,22 @@ for attempt in $(seq 1 "$max_attempts"); do
 
   git add status.json
   git commit --quiet -m "chore(status): refresh automated signals"
+  sha=$(git rev-parse HEAD)
+  if "$require_tests"; then
+    candidate="status-ci/${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}-${attempt}-${sha}"
+    if ! run_candidate_tests "$sha" "$candidate"; then
+      echo "Candidate Tests did not succeed for $sha; recorded signals stay for the next run" >&2
+      exit 1
+    fi
+  fi
 
-  if git push --quiet "$remote" "HEAD:$branch"; then
-    echo "pushed on attempt ${attempt}"
+  if git push --quiet "$remote" "$sha:refs/heads/$branch"; then
+    echo "pushed on attempt ${attempt}: $sha"
     drain_inbox
     exit 0
   fi
 
+  clear_candidate
   echo "push rejected (attempt ${attempt}/${max_attempts}); applying the signals again on the new ${branch} tip"
   git fetch --quiet "$remote" "$branch"
   git reset --quiet --hard FETCH_HEAD

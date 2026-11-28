@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -162,6 +163,114 @@ class StatusSignalsTest(unittest.TestCase):
 
     def _unblock_pushes(self) -> None:
         (self.remote / "hooks" / "pre-receive").unlink()
+
+    def _with_tests(self, runner: Path, outcome: str, competing_writer: Path | None = None) -> subprocess.CompletedProcess:
+        """Exercise real git against a bare remote and stub only GitHub Actions REST."""
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        gh = bin_dir / "gh"
+        gh.write_text(f"#!{sys.executable}\n" + '''
+import json, os, subprocess, sys
+from pathlib import Path
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+args = sys.argv[1:]
+log = Path(os.environ["CI_RECEIPT"])
+run = "repos/example/status/actions/runs/123"
+assert args[:3] == ["api", "-H", "X-GitHub-Api-Version: 2026-03-10"], args
+if "POST" in args:
+    assert "repos/example/status/actions/workflows/tests.yml/dispatches" in args
+    branch, = [a.removeprefix("ref=") for a in args if a.startswith("ref=")]
+    remote = os.environ["BARE_REMOTE"]
+    sha = git("--git-dir", remote, "rev-parse", f"refs/heads/{branch}")
+    assert git("rev-parse", "HEAD") == sha
+    assert git("--git-dir", remote, "rev-parse", "main") != sha
+    assert git("diff-tree", "--no-commit-id", "--name-only", "-r", sha) == "status.json"
+    first_dispatch = not log.exists()
+    with log.open("a") as f:
+        f.write(json.dumps({"branch": branch, "sha": sha}) + "\\n")
+    if first_dispatch and os.environ["COMPETING_WRITER"]:
+        # Simulate another writer moving main and a second dispatch recording
+        # while this apply is waiting for its first candidate to be checked.
+        writer = Path(os.environ["COMPETING_WRITER"])
+        # A human update, distinct from the bot commit even in the same second.
+        (writer / "status.json").write_text(json.dumps({**json.loads(
+            (writer / "status.json").read_text()), "incidents": [{"id": "manual-update"}]}))
+        git("-C", writer, "commit", "-am", "Record a manual incident")
+        git("-C", writer, "push", "origin", "HEAD:main")
+        subprocess.run(["bash", "scripts/record_signal.sh"], cwd=writer, check=True,
+                       stdout=sys.stderr,
+                       env={**os.environ, "GITHUB_RUN_ID": os.environ["LATE_RUN_ID"],
+                            "DISPATCH_CLIENT_PAYLOAD": os.environ["LATE_SIGNAL"]})
+    print(json.dumps({"workflow_run_id": 123}))
+else:
+    receipt = json.loads(log.read_text().splitlines()[-1])
+    outcome = os.environ["CI_OUTCOME"]
+    if args[3:] == [run]:
+        print(json.dumps({"head_branch": receipt["branch"],
+            "head_sha": "0" * 40 if outcome == "wrong-sha" else receipt["sha"],
+            "event": "workflow_dispatch", "status": "completed",
+            "conclusion": "failure" if outcome == "failure" else "success"}))
+    elif args[3:] == [run + "/jobs"]:
+        print(json.dumps({"jobs": [{"name": "tests", "conclusion": outcome,
+            "steps": [{"name": "Run the tests", "conclusion": outcome}]}]}))
+    else:
+        raise AssertionError(args)
+''')
+        gh.chmod(0o755)
+        return subprocess.run(
+            ["bash", "scripts/commit_status.sh", "--require-github-tests"],
+            cwd=runner,
+            env=self._env(
+                PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
+                GITHUB_REPOSITORY="example/status", GITHUB_RUN_ID="1234", GITHUB_RUN_ATTEMPT="1",
+                CI_OUTCOME=outcome, CI_RECEIPT=str(self.tmp / "checks.jsonl"),
+                BARE_REMOTE=str(self.remote),
+                COMPETING_WRITER=str(competing_writer) if competing_writer else "",
+                LATE_RUN_ID=str(RUN0 + 2), LATE_SIGNAL=_alarm(_name(2)),
+            ),
+            capture_output=True,
+            text=True,
+        )
+
+    def _tested_shas(self) -> list[str]:
+        receipt = self.tmp / "checks.jsonl"
+        self.assertTrue(receipt.is_file(), "Updater published without dispatching Tests")
+        return [json.loads(line)["sha"] for line in receipt.read_text().splitlines()]
+
+    def _candidate_refs(self) -> str:
+        return _git(self.tmp, "--git-dir", str(self.remote), "for-each-ref", "refs/heads/status-ci/")
+
+    def test_checked_publish_retests_after_main_moves_and_keeps_both_signals(self):
+        runner = self._clone("applier")
+        self._ok(self._record(self._clone("r1"), _alarm(_name(1)), 1))
+
+        self._ok(self._with_tests(runner, "success", self._clone("competing")))
+
+        first, second = self._tested_shas()
+        self.assertNotEqual(first, second)
+        self.assertEqual(second, _git(self.tmp, "--git-dir", str(self.remote), "rev-parse", "main"))
+        status = self._remote_status()
+        self.assertEqual({s["id"] for s in status["signals"]}, {_name(1), _name(2)})
+        self.assertEqual(status["incidents"], [{"id": "manual-update"}])
+        self.assertEqual(self._inbox(), [])
+        self.assertEqual(self._candidate_refs(), "")
+
+    def test_failed_or_unrelated_check_neither_publishes_nor_drains(self):
+        self._ok(self._record(self._clone("r1"), _alarm(_name(1)), 1))
+        previous = _git(self.tmp, "--git-dir", str(self.remote), "rev-parse", "main")
+        for outcome in ("failure", "wrong-sha", "skipped"):
+            with self.subTest(outcome=outcome):
+                result = self._with_tests(self._clone(outcome), outcome)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Candidate Tests did not succeed", result.stderr)
+                self.assertEqual(len(self._inbox()), 1)
+                self.assertEqual(self._candidate_refs(), "")
+                self.assertEqual(previous, _git(self.tmp, "--git-dir", str(self.remote), "rev-parse", "main"))
+
+        self.assertEqual(len(self._tested_shas()), 3)
 
     # -- the burst: runs that never get to apply -------------------------------
 

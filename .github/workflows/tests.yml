@@ -1,12 +1,13 @@
 name: Tests
 
 # scripts/commit_status.sh (the status.json push loop) runs against a real bare
-# repository in tests/. update-status.yml pushes with the default token, which
-# does not trigger this workflow, so it runs for pull requests and human pushes.
+# repository in tests/. The updater explicitly dispatches this same workflow on
+# its candidate commit because pushes with GITHUB_TOKEN do not trigger it.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,6 +19,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Run the tests
         run: python3 -m unittest discover -s tests -v

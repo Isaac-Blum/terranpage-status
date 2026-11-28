@@ -54,6 +54,9 @@ jobs:
   apply:
     name: apply
     needs: record
+    permissions:
+      contents: write
+      actions: write # Dispatch the real Tests workflow on the exact candidate.
     # Also when record was skipped (schedule, manual) or failed: the signals that
     # are already recorded still have to be applied, and a failed record job
     # still fails the run.
@@ -80,7 +83,8 @@ jobs:
       - name: Apply recorded signals + livez and push status.json
         env:
           LIVEZ_URL: https://terranpage.com/livez
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "terranpage-status-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          scripts/commit_status.sh
+          scripts/commit_status.sh --require-github-tests
