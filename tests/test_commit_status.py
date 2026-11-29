@@ -164,7 +164,9 @@ class StatusSignalsTest(unittest.TestCase):
     def _unblock_pushes(self) -> None:
         (self.remote / "hooks" / "pre-receive").unlink()
 
-    def _with_tests(self, runner: Path, outcome: str, competing_writer: Path | None = None) -> subprocess.CompletedProcess:
+    def _with_tests(
+        self, runner: Path, outcome: str, competing_writer: Path | None = None, *, fail_first_read: str = ""
+    ) -> subprocess.CompletedProcess:
         """Exercise real git against a bare remote and stub only GitHub Actions REST."""
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir(exist_ok=True)
@@ -208,6 +210,12 @@ if "POST" in args:
 else:
     receipt = json.loads(log.read_text().splitlines()[-1])
     outcome = os.environ["CI_OUTCOME"]
+    lookup = os.environ["CI_FAIL_FIRST_READ"]
+    first_failure = log.with_suffix(".404")
+    if lookup and args[3:] == [{"run": run, "jobs": run + "/jobs"}[lookup]] and not first_failure.exists():
+        first_failure.touch()
+        print('{"message":"Not Found"}')
+        sys.exit("gh: Not Found (HTTP 404)")
     if args[3:] == [run]:
         print(json.dumps({"head_branch": receipt["branch"],
             "head_sha": "0" * 40 if outcome == "wrong-sha" else receipt["sha"],
@@ -227,6 +235,7 @@ else:
                 PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
                 GITHUB_REPOSITORY="example/status", GITHUB_RUN_ID="1234", GITHUB_RUN_ATTEMPT="1",
                 CI_OUTCOME=outcome, CI_RECEIPT=str(self.tmp / "checks.jsonl"),
+                CI_FAIL_FIRST_READ=fail_first_read,
                 BARE_REMOTE=str(self.remote),
                 COMPETING_WRITER=str(competing_writer) if competing_writer else "",
                 LATE_RUN_ID=str(RUN0 + 2), LATE_SIGNAL=_alarm(_name(2)),
@@ -271,6 +280,22 @@ else:
                 self.assertEqual(previous, _git(self.tmp, "--git-dir", str(self.remote), "rev-parse", "main"))
 
         self.assertEqual(len(self._tested_shas()), 3)
+
+    def _assert_publish_after_failed_read(self, endpoint: str) -> None:
+        self._ok(self._record(self._clone("r1"), _alarm(_name(1)), 1))
+        result = self._with_tests(self._clone("retry"), "success", fail_first_read=endpoint)
+        self.assertIn("HTTP 404", result.stderr)
+        self._ok(result)
+        (tested,) = self._tested_shas()  # one dispatch, not one per read
+        self.assertEqual(tested, _git(self.tmp, "--git-dir", str(self.remote), "rev-parse", "main"))
+        self.assertEqual(self._inbox(), [])
+        self.assertEqual(self._candidate_refs(), "")
+
+    def test_checked_publish_retries_failed_run_read_without_redispatch(self):
+        self._assert_publish_after_failed_read("run")
+
+    def test_checked_publish_retries_failed_jobs_read_without_redispatch(self):
+        self._assert_publish_after_failed_read("jobs")
 
     # -- the burst: runs that never get to apply -------------------------------
 

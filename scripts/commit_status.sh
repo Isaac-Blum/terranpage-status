@@ -58,7 +58,7 @@ trap 'clear_candidate; rm -rf "$inbox"' EXIT
 # on a temporary branch instead, then publish the very same commit, not a
 # cherry-pick or a new merge commit. This is not a protection bypass.
 run_candidate_tests() {
-  local sha=$1 candidate=$2 run_id run jobs deadline
+  local sha=$1 candidate=$2 run_id run jobs deadline remaining
   local repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
   local api=(gh api -H 'X-GitHub-Api-Version: 2026-03-10')
   git push --quiet "$remote" "$sha:refs/heads/$candidate" || return 1
@@ -68,22 +68,30 @@ run_candidate_tests() {
     jq -er '.workflow_run_id | select(type == "number" and . > 0)') || return 1
   echo "Testing $sha in https://github.com/$repo/actions/runs/$run_id"
   deadline=$((SECONDS + 240))
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    run=$("${api[@]}" "repos/$repo/actions/runs/$run_id") || return 1
-    if ! jq -e --arg sha "$sha" --arg branch "$candidate" \
-      '.head_sha == $sha and .head_branch == $branch and .event == "workflow_dispatch"' <<<"$run" >/dev/null; then
-      echo "Tests run does not match the candidate" >&2
-      return 1
+  # A newly dispatched run can be briefly unreadable. Retry GETs only;
+  # dispatching again could start another run for the same candidate.
+  while (( (remaining = deadline - SECONDS) > 0 )); do
+    if run=$(timeout "$remaining" "${api[@]}" "repos/$repo/actions/runs/$run_id"); then
+      if ! jq -e --arg sha "$sha" --arg branch "$candidate" \
+        '.head_sha == $sha and .head_branch == $branch and .event == "workflow_dispatch"' <<<"$run" >/dev/null; then
+        echo "Tests run does not match the candidate" >&2
+        return 1
+      fi
+      if jq -e '.status == "completed"' <<<"$run" >/dev/null; then
+        jq -e '.conclusion == "success"' <<<"$run" >/dev/null || return 1
+        if (( (remaining = deadline - SECONDS) > 0 )) &&
+          jobs=$(timeout "$remaining" "${api[@]}" "repos/$repo/actions/runs/$run_id/jobs") &&
+          (( SECONDS < deadline )); then
+          jq -e '[.jobs[] | select(.name == "tests")] | length == 1 and
+            .[0].conclusion == "success" and
+            any(.[0].steps[]; .name == "Run the tests" and .conclusion == "success")' <<<"$jobs" >/dev/null
+          return $?
+        fi
+      fi
     fi
-    if jq -e '.status == "completed"' <<<"$run" >/dev/null; then
-      jq -e '.conclusion == "success"' <<<"$run" >/dev/null || return 1
-      jobs=$("${api[@]}" "repos/$repo/actions/runs/$run_id/jobs") || return 1
-      jq -e '[.jobs[] | select(.name == "tests")] | length == 1 and
-        .[0].conclusion == "success" and
-        any(.[0].steps[]; .name == "Run the tests" and .conclusion == "success")' <<<"$jobs" >/dev/null
-      return $?
-    fi
-    sleep 5
+    remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || break
+    sleep "$(( remaining < 5 ? remaining : 5 ))"
   done
   echo "Timed out waiting for the exact candidate Tests run" >&2
   return 1
