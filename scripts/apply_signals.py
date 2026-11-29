@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -60,6 +61,20 @@ def _now() -> str:
 
 
 def _probe_livez(url: str) -> dict[str, Any] | None:
+    """Report an outage only after three failures, retaining the first failure time."""
+    first_failure = _probe_livez_once(url)
+    if first_failure is None:
+        return None
+    failure = first_failure
+    for delay in (1, 2):
+        time.sleep(delay)
+        failure = _probe_livez_once(url)
+        if failure is None:
+            return None
+    return {**failure, "since": first_failure["since"]}
+
+
+def _probe_livez_once(url: str) -> dict[str, Any] | None:
     try:
         req = urllib.request.Request(url, method="GET")
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -237,7 +252,9 @@ def _merge_signals(
             by_id.pop(key, None)
             continue
         prev = by_id.get(key)
-        if prev and prev.get("since") and not update.get("since"):
+        if prev and prev.get("since") and (
+            not update.get("since") or (key == "livez-probe" and prev.get("state") == "ALARM")
+        ):
             update = {**update, "since": prev["since"]}
         by_id[key] = update
     # Drop non-ALARM leftovers.
@@ -280,6 +297,7 @@ def main() -> int:
         data[SEQ_KEY] = marks
     else:
         data.pop(SEQ_KEY, None)
+    # This is the refresh heartbeat used by the page’s stale-signal banner.
     data["updated_at"] = now
     STATUS_PATH.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
