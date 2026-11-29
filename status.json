@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-29T16:22:18Z",
+  "updated_at": "2026-11-29T16:26:45Z",
   "product": "TerranPage",
   "description": "Current status of the TerranPage API and console, email delivery, and sign-in. This page stays available during a terranpage.com outage.",
   "components": [
@@ -24,16 +24,6 @@
   ],
   "incidents": [],
   "signals": [
-    {
-      "id": "pager-prod-invoke-dlq-arrival-rate",
-      "alarm_name": "pager-prod-invoke-dlq-arrival-rate",
-      "component": "api",
-      "component_name": "API and console",
-      "state": "ALARM",
-      "severity": "degraded",
-      "since": "2026-11-24T17:34:33.327+0000",
-      "summary": "Threshold Crossed: 1 datapoint [1.0 (24/11/26 17:31:00)] was greater than or equal to the threshold (1.0)."
-    },
     {
       "id": "pager-prod-invoke-dlq-depth",
       "alarm_name": "pager-prod-invoke-dlq-depth",
@@ -62,6 +52,10 @@
     "pager-prod-invoke-dlq-depth": {
       "seq": 46282879913,
       "at": "2026-11-29T16:14:44Z"
+    },
+    "pager-prod-invoke-dlq-arrival-rate": {
+      "seq": 46284024285,
+      "at": "2026-11-29T16:26:45Z"
     }
   }
 }
