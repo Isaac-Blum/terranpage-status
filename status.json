@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-01T09:52:54Z",
+  "updated_at": "2026-12-01T09:55:53Z",
   "product": "TerranPage",
   "description": "Current status of the TerranPage API and console, email delivery, and sign-in. This page stays available during a terranpage.com outage.",
   "components": [
@@ -68,8 +68,8 @@
   "history_note": "We do not publish fabricated uptime percentages or SLA badges. This page shows hand-posted incident updates plus automated alarm signals when the product control plane can report them.",
   "signal_seq": {
     "pager-prod-invoke-dlq-arrival-rate": {
-      "seq": 46620903124,
-      "at": "2026-12-01T09:52:54Z"
+      "seq": 46621409593,
+      "at": "2026-12-01T09:55:53Z"
     }
   }
 }
