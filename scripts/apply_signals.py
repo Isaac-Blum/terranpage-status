@@ -49,6 +49,12 @@ ALARM_MAP: list[tuple[str, str, str]] = [
 SEQ_TTL = timedelta(hours=1)
 SEQ_KEY = "signal_seq"
 
+# Resolved incidents stay on the page for this long, and at most this many of them;
+# open incidents always stay. An incident without a readable `resolved_at` time
+# is kept.
+RESOLVED_INCIDENT_TTL = timedelta(days=30)
+MAX_RESOLVED_INCIDENTS = 10
+
 COMPONENT_NAMES = {
     "api": "API and console",
     "email_delivery": "Email delivery",
@@ -225,6 +231,41 @@ def _live_marks(raw: Any, now: datetime) -> dict[str, dict[str, Any]]:
     return marks
 
 
+def _parse_any_time(value: Any) -> datetime | None:
+    """An ISO 8601 time with a zone (`Z` or an offset), as UTC."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _prune_incidents(incidents: Any, now: datetime) -> Any:
+    """Drop resolved incidents older than RESOLVED_INCIDENT_TTL and keep the newest
+    MAX_RESOLVED_INCIDENTS of the rest. Open incidents are never dropped."""
+    if not isinstance(incidents, list):
+        return incidents
+    resolved: list[tuple[datetime, int]] = []
+    drop: set[int] = set()
+    for index, incident in enumerate(incidents):
+        if not isinstance(incident, dict) or not incident.get("resolved_at"):
+            continue
+        at = _parse_any_time(incident.get("resolved_at"))
+        if at is None:
+            continue
+        if now - at > RESOLVED_INCIDENT_TTL:
+            drop.add(index)
+        else:
+            resolved.append((at, index))
+    resolved.sort(reverse=True)
+    drop.update(index for _at, index in resolved[MAX_RESOLVED_INCIDENTS:])
+    return [incident for index, incident in enumerate(incidents) if index not in drop]
+
+
 def _merge_signals(
     existing: list[dict[str, Any]],
     updates: list[dict[str, Any]],
@@ -293,6 +334,10 @@ def main() -> int:
         updates.append(livez_signal)
 
     data["signals"], ignored = _merge_signals(existing, updates, marks, now)
+    if "incidents" in data:
+        data["incidents"] = _prune_incidents(
+            data["incidents"], _parse_time(now) or datetime.now(timezone.utc)
+        )
     if marks:
         data[SEQ_KEY] = marks
     else:
