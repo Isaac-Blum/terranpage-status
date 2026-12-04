@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-04T20:13:21Z",
+  "updated_at": "2026-12-04T20:23:13Z",
   "product": "TerranPage",
   "description": "Current status of the TerranPage API and console, email delivery, and sign-in. This page stays available during a terranpage.com outage.",
   "components": [
@@ -30,17 +30,9 @@
       "seq": 47411760017,
       "at": "2026-12-04T19:46:36Z"
     },
-    "pager-prod-http-api-latency-p99": {
-      "seq": 47407542467,
-      "at": "2026-12-04T19:22:16Z"
-    },
     "pager-prod-invoke-dlq-arrival-rate": {
       "seq": 47411630181,
       "at": "2026-12-04T19:46:36Z"
-    },
-    "pager-prod-http-api-5xx": {
-      "seq": 47407021054,
-      "at": "2026-12-04T19:19:45Z"
     },
     "pager-prod-api-sweep-heartbeat": {
       "seq": 47411214932,
