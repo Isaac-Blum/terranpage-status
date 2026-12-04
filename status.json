@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-04T18:21:08Z",
+  "updated_at": "2026-12-04T18:29:15Z",
   "product": "TerranPage",
   "description": "Current status of the TerranPage API and console, email delivery, and sign-in. This page stays available during a terranpage.com outage.",
   "components": [
@@ -23,12 +23,27 @@
     }
   ],
   "incidents": [],
-  "signals": [],
+  "signals": [
+    {
+      "id": "pager-prod-http-api-latency-p99",
+      "alarm_name": "pager-prod-http-api-latency-p99",
+      "component": "api",
+      "component_name": "API and console",
+      "state": "ALARM",
+      "severity": "degraded",
+      "since": "2026-12-04T18:28:55.238+0000",
+      "summary": "Threshold Crossed: 1 datapoint [10585.390624751486 (04/12/26 18:23:00)] was greater than or equal to the threshold (10000.0)."
+    }
+  ],
   "history_note": "We do not publish fabricated uptime percentages or SLA badges. This page shows hand-posted incident updates plus automated alarm signals when the product control plane can report them.",
   "signal_seq": {
     "pager-prod-invoke-dlq-depth": {
       "seq": 47395573414,
       "at": "2026-12-04T18:14:40Z"
+    },
+    "pager-prod-http-api-latency-p99": {
+      "seq": 47398175419,
+      "at": "2026-12-04T18:29:15Z"
     }
   }
 }
