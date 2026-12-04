@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-04T19:20:43Z",
+  "updated_at": "2026-12-04T19:22:16Z",
   "product": "TerranPage",
   "description": "Current status of the TerranPage API and console, email delivery, and sign-in. This page stays available during a terranpage.com outage.",
   "components": [
@@ -45,16 +45,6 @@
       "summary": "External /livez probe returned HTTP 429."
     },
     {
-      "id": "pager-prod-http-api-latency-p99",
-      "alarm_name": "pager-prod-http-api-latency-p99",
-      "component": "api",
-      "component_name": "API and console",
-      "state": "ALARM",
-      "severity": "degraded",
-      "since": "2026-12-04T19:16:55.245+0000",
-      "summary": "Threshold Crossed: 1 datapoint [10095.452429598346 (04/12/26 19:11:00)] was greater than or equal to the threshold (10000.0)."
-    },
-    {
       "id": "pager-prod-invoke-dlq-arrival-rate",
       "alarm_name": "pager-prod-invoke-dlq-arrival-rate",
       "component": "api",
@@ -72,8 +62,8 @@
       "at": "2026-12-04T18:53:39Z"
     },
     "pager-prod-http-api-latency-p99": {
-      "seq": 47406661062,
-      "at": "2026-12-04T19:18:00Z"
+      "seq": 47407542467,
+      "at": "2026-12-04T19:22:16Z"
     },
     "pager-prod-invoke-dlq-arrival-rate": {
       "seq": 47407121742,
